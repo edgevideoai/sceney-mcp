@@ -1,0 +1,232 @@
+# Sceney: reference for AI agents
+
+> Sceney is the vision language model (VLM) from Edge Video AI. It watches live video, reads what's on screen and what's said, and turns it into signals ads and shopping can act on in the moment.
+
+This file is the full machine-readable reference for agents that use Sceney through MCP. A short index is at [llms.txt](llms.txt), and copy-paste client setups are in [quickstarts.md](quickstarts.md).
+
+## What Sceney does
+
+Sceney reads live and on-demand video streams. Through its MCP server an agent can:
+
+- see the frame that is on a stream now, and ask a question about it
+- have a model watch and listen to a span of the stream and answer a question about it
+- ask typed questions about a frame or a span and get a probability for each answer
+- read what was said, search what the stream has shown and said, and read ad breaks and the programme guide
+- set standing watches that run an instruction when something happens on the stream
+- build Vision Apps (the interactive apps in sceney.ai): overlays and panels that run on the video, with a second screen on phones
+- put apps on channels and export them, and read how viewers used them
+
+Live enrichment is what Sceney does with what it reads: IAB categories, scene keywords and brands seen on screen.
+
+## Streams
+
+- Input is an HLS stream (.m3u8) that is reachable from the internet, live or on demand.
+- A tool's `stream` argument takes the stream address, or the name of a stream in the workspace (see `get_workspace`).
+- `add_stream` saves an HLS stream in the workspace under a name.
+- Live streams: `seconds_ago` counts back from now. On-demand streams: `at_seconds` counts from the start.
+
+## Connection
+
+- Endpoint: `https://sceney.ai/mcp`
+- Transport: MCP Streamable HTTP. Send JSON-RPC with POST. The server keeps no per-connection state. GET is not used (405).
+- Protocol versions: 2025-06-18, 2025-03-26, 2024-11-05.
+- Server info: name `sceney`, title `Sceney`, version `1.0.0`.
+- Capabilities: tools.
+- Long tool calls can stream progress as server-sent events when the client asks for `text/event-stream`.
+
+### Sign-in and tokens
+
+A request without credentials gets `401` with:
+
+```
+WWW-Authenticate: Bearer realm="sceney", resource_metadata="https://sceney.ai/.well-known/oauth-protected-resource"
+```
+
+**OAuth 2.1 sign-in (recommended).**
+
+- Protected resource metadata: `https://sceney.ai/.well-known/oauth-protected-resource`
+- Authorization server metadata: `https://sceney.ai/.well-known/oauth-authorization-server`
+- Dynamic client registration: `POST https://sceney.ai/oauth/register` (public clients, `token_endpoint_auth_method: none`)
+- Authorization: `https://sceney.ai/oauth/authorize`, PKCE with S256 required, `resource` must be `https://sceney.ai/mcp`
+- Token: `https://sceney.ai/oauth/token`, grants `authorization_code` and `refresh_token`
+- Scope: `mcp`
+- The person signs in as in the builder, picks a workspace and allows the client.
+- The access token lasts 1 hour. The refresh token lasts 30 days and rotates on each use.
+- An OAuth connection acts with the person's role in the workspace. A Viewer gets the read-only tools.
+
+**Workspace access token.**
+
+- A person creates one on the Agents page of the builder (`https://sceney.ai/#/workspace/agents`) and can revoke it there.
+- Send it as `Authorization: Bearer <workspace token>`.
+- It belongs to one workspace.
+
+## Tools (28)
+
+Every tool has a title and annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). No tool is destructive.
+
+### Workspace and streams
+
+**get_workspace** (read-only). Lists the workspace's streams (name and address), saved artifacts, and apps with their channels and the artifacts on each channel. Start here.
+- Input: none.
+- Output: `workspace`, `streams` (name, url), artifacts, apps, `builder`.
+
+**add_stream** (write). Adds an HLS stream to the workspace, so it can be named in the other tools and used as a channel of an app.
+- Input: `url` (required, HLS .m3u8 reachable from the internet), `name`.
+
+### See, watch and decide
+
+**look_at_stream** (read-only). Returns the frame on a stream now (live) or at a time (on demand), as an image. With `question`, a vision model also answers about that frame.
+- Input: `stream` (required), `question`, `seconds_ago`, `at_seconds`.
+
+**watch_stream** (read-only). Has a model watch and listen to a span of the stream and answer a question: what happened, what was said, who is on screen.
+- Input: `stream` (required), `question` (required), `seconds` (default 20, at most 120), `seconds_ago`, `at_seconds`.
+- Output: `stream`, `watched_seconds`, `answer`.
+
+**decide** (read-only). Asks typed questions about what a stream shows and returns a probability for each answer, in about 1 second, with no text. Made for code and loops.
+- Input: `stream` (required), `questions` (required, 1 to 50). Each question: `id` (required), `ask` (required), and optionally `options` (2 to 40), `levels` (2 to 10, lowest first), or `yes` and `no` for yes/no questions. Also `seconds` (judge a span with its speech instead of 1 frame), `context`, `resolution` (`low`, `medium`, `high`; use medium or high for small text), `seconds_ago`, `at_seconds`.
+- Output: `stream`, `judged`, `answers`.
+- Limit: 30 calls per minute per stream.
+
+**get_transcript** (read-only). What was said on the stream in the last minutes, from speech recognition that runs while a stream is open. Empty until the stream has been open for a while.
+- Input: `stream` (required), `seconds` (default 120).
+
+**search_stream** (read-only). Searches what the stream has shown and said since it was opened: moments whose picture matches a description, and speech that contains the words.
+- Input: `stream` (required), `query` (required).
+
+**get_stream_status** (read-only). Live or on demand, how much is buffered, ad break in progress and recent SCTE-35 cues, the programme on air from the guide, and whether the perception models are running.
+- Input: `stream` (required).
+
+**ask_about_stream** (read-only). Asks Sceney's own assistant about a stream in plain words. It can watch and listen, and read the transcript, the programme guide and the workspace. It only answers and changes nothing. The conversation continues across calls on the same stream.
+- Input: `stream` (required), `question` (required), `new_conversation`.
+- Output: `reply`, `steps`.
+
+### Standing watches
+
+**create_watch** (write). A standing task on a stream: each time the trigger fires, Sceney's assistant carries out the instruction and keeps the result.
+- Input: `stream` (required), `instruction` (required), `trigger` (required: `interval`, `ad_break_start`, `ad_break_end`, `programme_change`, `scene_change`, `phrase`), `minutes` (interval, 5 to 1440, default 10), `phrase`, `name`, `hours` (default 24, at most 168), `webhook` (https address that receives each result as a JSON POST).
+- Limits: at most 12 firings per hour. Each firing spends model budget.
+
+**list_watches** (read-only). The watches of the workspace and their state.
+
+**get_watch_results** (read-only). What a watch produced, 1 result per firing, newest last.
+- Input: `watch` (required), `after` (the `n` of the last result seen).
+
+**stop_watch** (write). Stops a watch. It keeps what it produced.
+- Input: `watch` (required).
+
+### Shopping
+
+**search_products** (read-only). Searches Edge's product catalog. Results are real products with prices and links.
+- Input: `query` (required), `limit` (default 5, at most 10).
+
+### Vision Apps: build
+
+An artifact is an HTML fragment that runs sandboxed over the video (overlay) or beside it (panel), and talks to the stream through `window.edge`. It can have a second-screen part for phones and a Python backend part.
+
+**get_sdk_reference** (read-only). The reference for writing an artifact: what an artifact is, sandbox limits, placements, and every `window.edge` call. Read it before `save_artifact`.
+
+**get_artifact** (read-only). The source of a saved artifact: stage HTML, and second-screen and backend parts when it has them.
+- Input: `artifact` (required).
+
+**save_artifact** (write). Saves an artifact you wrote, or replaces parts of an existing one.
+- Input: `html` (required, a fragment with inline CSS and JavaScript), `artifact`, `title`, `description`, `placement` (`overlay` or `panel`), `remote_html`, `backend_py`, `stream`.
+- Output: id, title, placement, version, and a preview link.
+
+**build_artifact** (write). Sceney's coding model writes an artifact from a description, looking at the stream, and saves it.
+- Input: `stream` (required), `brief` (required), `title`, `artifact` (to change one), `placement`, `second_screen`, `backend`.
+- Output: id, title, placement, version, `preview`, `open_in_builder`.
+
+**get_preview_link** (read-only). An address that plays an artifact on a stream in a browser. Anyone with the link can open it.
+- Input: `artifact` (required), `stream` (required).
+
+### Vision Apps: ship and measure
+
+**save_app** (write). Creates an app that packages streams as channels, or changes one. Returns the address that opens the app.
+- Input: `app`, `name`, `channels`, and add or remove options.
+
+**assign_artifact** (write). Puts one or more saved artifacts on channels of an app, or takes them off.
+
+**disable_app** (write). Turns an app off. Nothing is deleted; a person can turn it on again in the builder.
+
+**export_app** (write). Packages an app with its channels for a platform: `android` (phones, tablets, Android TV, Fire TV), `webos` or `tizen` (smart TVs). Returns download addresses; check Android builds with `get_export`.
+
+**export_artifact** (write). Takes 1 artifact on 1 stream out as an app (`android`, `webos`, `tizen`) or as `embed`, the script tag that runs it on a video player on another website.
+- Input: `artifact` (required), `stream` (required), `platform` (required), `app_name`.
+
+**get_export** (read-only). State of an Android export, with download addresses when ready.
+- Input: `export_id` (required).
+
+**get_engagement** (read-only). What viewers did with the artifacts and apps: views, viewers, time on screen, taps, phones joined, links opened, share during ad breaks, and tunes and watch time per channel.
+- Input: `days` (1 to 90, default 14).
+
+**get_price**. The monthly price for Edge to host and run artifacts on a stream around the clock. This returns commercial terms for the workspace; it is not needed to read or build.
+- Input: `stream` (required), `artifacts` (required).
+
+**publish_artifact** (write). Gives an artifact its own MCP address and access token, so other agents can call the tools the artifact declares. Returns the address, the token (shown once) and the tools. Treat that token as a secret.
+- Input: `artifact` (required), `stream`.
+
+## Quickstarts
+
+### Connect
+
+Claude Code, sign-in:
+
+```bash
+claude mcp add --transport http sceney https://sceney.ai/mcp
+claude mcp login sceney
+```
+
+Claude Code, workspace token:
+
+```bash
+claude mcp add --transport http sceney https://sceney.ai/mcp --header "Authorization: Bearer <workspace token>"
+```
+
+Cursor (`.cursor/mcp.json`), sign-in:
+
+```json
+{ "mcpServers": { "sceney": { "url": "https://sceney.ai/mcp" } } }
+```
+
+Codex (`~/.codex/config.toml`), workspace token:
+
+```toml
+[mcp_servers.sceney]
+url = "https://sceney.ai/mcp"
+bearer_token_env_var = "SCENEY_MCP_TOKEN"
+```
+
+### Watch a live stream
+
+1. `get_workspace` to see saved streams.
+2. `look_at_stream` with the stream address to see the frame on air.
+3. `watch_stream` with a question and `seconds: 20` for what happened and what was said.
+4. `get_transcript` and `get_stream_status` for speech, ad breaks and the programme.
+
+### Decide about a stream
+
+1. Call `decide` with typed questions (yes/no, options, or levels).
+2. Read the probability for each answer.
+3. Poll `decide` in a loop to wait for a moment, or branch on the answers. Stay within 30 calls per minute per stream.
+
+### Build a Vision App
+
+1. `build_artifact` with the stream and a brief, or `get_sdk_reference` then `save_artifact`.
+2. `get_preview_link` and open it in a browser. On that page, `await window.sceney.inspect()` returns what the artifact shows and which controls can be clicked.
+3. `save_app` and `assign_artifact` to put it on channels, then `export_app` or `export_artifact` to ship it.
+4. `get_engagement` to read how viewers used it.
+
+## Limits
+
+- 600 MCP requests per minute per caller.
+- `decide`: 30 calls per minute per stream.
+- `watch_stream`: at most 120 seconds per call.
+- Watches: at most 12 firings per hour, end after `hours`.
+- Model calls count against the workspace's budget.
+
+## Links
+
+- Product: https://sceney.ai/
+- Sign in (self-serve onboarding is rolling out): https://sceney.ai/signin
+- Terms: https://sceney.ai/terms
+- Privacy: https://sceney.ai/privacy

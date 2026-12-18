@@ -1,0 +1,37 @@
+# Sceney
+
+> Sceney is the vision language model (VLM) from Edge Video AI. It watches live video, reads what's on screen and what's said, and turns it into signals ads and shopping can act on in the moment.
+
+Base URL: https://raw.githubusercontent.com/edgevideoai/sceney-mcp/main/
+
+For AI agents, Sceney is a remote MCP server at https://sceney.ai/mcp (Streamable HTTP). An agent connects, signs in to a Sceney workspace, and can then look at a live or on-demand HLS stream, ask typed questions about what is on screen, watch and listen to the last seconds, read the transcript, find ad breaks, set standing watches, and build interactive Vision Apps that run on the video.
+
+Streams: any HLS stream (.m3u8) that is reachable from the internet, live or on demand. Name a stream by its address or by the name it has in the workspace.
+
+Account: sign in at https://sceney.ai/signin (self-serve onboarding is rolling out; invite codes and the waiting list also start there).
+
+Connect:
+
+```
+claude mcp add --transport http sceney https://sceney.ai/mcp
+```
+
+Then sign in when the client asks. Clients that use a workspace access token send it as `Authorization: Bearer <workspace token>`; a person creates that token on the Agents page of the Sceney builder.
+
+## Docs
+
+- [Full reference for agents](llms-full.txt): what Sceney does, connection and sign-in, all 28 MCP tools with inputs and outputs, limits, and copy-paste quickstarts
+- [Quickstarts](quickstarts.md): setup for Claude Code, Cursor, Codex and other MCP clients, with examples
+- [Repository overview](README.md): quick connect snippets and links
+
+## Product
+
+- [Sceney](https://sceney.ai/): product page, with the section for AI agents
+- [Sign in](https://sceney.ai/signin)
+- [Terms](https://sceney.ai/terms)
+- [Privacy](https://sceney.ai/privacy)
+
+## Optional
+
+- [MCP endpoint metadata](https://sceney.ai/.well-known/oauth-protected-resource): the protected resource metadata for https://sceney.ai/mcp
+- [Sign-in server metadata](https://sceney.ai/.well-known/oauth-authorization-server): OAuth 2.1 authorization server metadata (PKCE S256, dynamic client registration)
